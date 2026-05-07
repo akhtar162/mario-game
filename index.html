@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lompatan Istiqomah - Game Platformer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: #1a202c;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+            background: linear-gradient(to bottom, #87CEEB, #E0F7FA);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border-radius: 8px;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #2d3748;
+            pointer-events: none;
+        }
+        .btn-control {
+            background: rgba(255, 255, 255, 0.8);
+            padding: 15px;
+            border-radius: 50%;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center h-screen">
+
+    <div id="ui-layer" class="bg-white/70 p-4 rounded-xl shadow-lg">
+        <h1 class="text-xl font-bold">Lompatan Istiqomah</h1>
+        <p class="text-sm">Pahala (Koin): <span id="score">0</span></p>
+        <p class="text-xs italic text-gray-600 mt-1">Gunakan Arrow Keys atau Tombol Layar</p>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Mobile Controls -->
+    <div class="fixed bottom-10 flex gap-10 md:hidden">
+        <button id="leftBtn" class="btn-control shadow-xl">Left</button>
+        <button id="jumpBtn" class="btn-control shadow-xl">Jump</button>
+        <button id="rightBtn" class="btn-control shadow-xl">Right</button>
+    </div>
+
+    <div id="overlay" class="hidden fixed inset-0 bg-black/80 flex flex-col items-center justify-center text-white p-6 text-center">
+        <h2 id="msg-title" class="text-4xl font-bold mb-4">Muhasabah Diri</h2>
+        <p id="msg-body" class="text-lg mb-8">Jangan menyerah, tiap kegagalan adalah pelajaran.</p>
+        <button onclick="restartGame()" class="px-8 py-3 bg-blue-600 hover:bg-blue-500 rounded-full font-bold transition">Mulai Lagi (Istiqomah)</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const overlay = document.getElementById('overlay');
+        const msgTitle = document.getElementById('msg-title');
+        const msgBody = document.getElementById('msg-body');
+
+        // Game Constants
+        const GRAVITY = 0.5;
+        const FRICTION = 0.8;
+        const JUMP_FORCE = -12;
+        const SPEED = 5;
+
+        let score = 0;
+        let gameActive = true;
+
+        // Player Object
+        const player = {
+            x: 50,
+            y: 300,
+            width: 40,
+            height: 40,
+            velX: 0,
+            velY: 0,
+            jumped: false,
+            color: '#FF5722'
+        };
+
+        // World Data
+        let platforms = [
+            { x: 0, y: 550, w: 2000, h: 50, type: 'ground' },
+            { x: 300, y: 400, w: 150, h: 20 },
+            { x: 550, y: 300, w: 150, h: 20 },
+            { x: 800, y: 450, w: 200, h: 20 },
+            { x: 1100, y: 350, w: 150, h: 20 },
+            { x: 1350, y: 250, w: 100, h: 20 },
+            { x: 1600, y: 400, w: 200, h: 20 },
+        ];
+
+        let coins = [
+            { x: 350, y: 350, collected: false },
+            { x: 600, y: 250, collected: false },
+            { x: 850, y: 400, collected: false },
+            { x: 1150, y: 300, collected: false },
+            { x: 1650, y: 350, collected: false },
+        ];
+
+        let enemies = [
+            { x: 400, y: 510, w: 40, h: 40, speed: 2, range: 100, startX: 400 },
+            { x: 900, y: 510, w: 40, h: 40, speed: 3, range: 150, startX: 900 },
+            { x: 1200, y: 510, w: 40, h: 40, speed: 2, range: 80, startX: 1200 },
+        ];
+
+        const goal = { x: 1850, y: 450, w: 50, h: 100 };
+
+        const keys = {};
+
+        // Input Listeners
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // Mobile Listeners
+        const setupMobile = (id, key) => {
+            const btn = document.getElementById(id);
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+            btn.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+        };
+        setupMobile('leftBtn', 'ArrowLeft');
+        setupMobile('rightBtn', 'ArrowRight');
+        setupMobile('jumpBtn', 'Space');
+
+        function resize() {
+            canvas.width = window.innerWidth * 0.9;
+            canvas.height = 600;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        function update() {
+            if (!gameActive) return;
+
+            // Horizontal Movement
+            if (keys['ArrowRight'] || keys['KeyD']) {
+                if (player.velX < SPEED) player.velX++;
+            }
+            if (keys['ArrowLeft'] || keys['KeyA']) {
+                if (player.velX > -SPEED) player.velX--;
+            }
+
+            player.velX *= FRICTION;
+            player.x += player.velX;
+
+            // Vertical Movement
+            if ((keys['ArrowUp'] || keys['Space'] || keys['KeyW']) && !player.jumped) {
+                player.velY = JUMP_FORCE;
+                player.jumped = true;
+            }
+
+            player.velY += GRAVITY;
+            player.y += player.velY;
+
+            // Platform Collision
+            platforms.forEach(p => {
+                if (player.x < p.x + p.w && player.x + player.width > p.x &&
+                    player.y < p.y + p.h && player.y + player.height > p.y) {
+                    
+                    // Collision from top
+                    if (player.velY > 0 && player.y + player.height - player.velY <= p.y) {
+                        player.y = p.y - player.height;
+                        player.velY = 0;
+                        player.jumped = false;
+                    } 
+                    // Collision from bottom
+                    else if (player.velY < 0) {
+                        player.y = p.y + p.h;
+                        player.velY = 0;
+                    }
+                }
+            });
+
+            // Enemy Movement & Collision
+            enemies.forEach(en => {
+                en.x += en.speed;
+                if (Math.abs(en.x - en.startX) > en.range) en.speed *= -1;
+
+                if (player.x < en.x + en.w && player.x + player.width > en.x &&
+                    player.y < en.y + en.h && player.y + player.height > en.y) {
+                    gameOver("Kena Godaan", "Sabar, kegagalan adalah ujian fokus. Coba lagi!");
+                }
+            });
+
+            // Coin Collection
+            coins.forEach(c => {
+                if (!c.collected && player.x < c.x + 20 && player.x + player.width > c.x &&
+                    player.y < c.y + 20 && player.y + player.height > c.y) {
+                    c.collected = true;
+                    score += 10;
+                    scoreEl.innerText = score;
+                }
+            });
+
+            // Goal
+            if (player.x < goal.x + goal.w && player.x + player.width > goal.x &&
+                player.y < goal.y + goal.h && player.y + player.height > goal.y) {
+                gameOver("Alhamdulillah!", "Lu berhasil istiqomah sampai akhir tujuan.");
+            }
+
+            // World Bounds
+            if (player.y > canvas.height) {
+                gameOver("Tersesat", "Jangan biarkan dirimu jatuh terlalu dalam. Bangkit!");
+            }
+            if (player.x < 0) player.x = 0;
+
+            draw();
+            requestAnimationFrame(update);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Camera follow (simplified)
+            let camX = -player.x + canvas.width / 4;
+            if (camX > 0) camX = 0;
+            if (camX < -1100) camX = -1100;
+
+            ctx.save();
+            ctx.translate(camX, 0);
+
+            // Draw Platforms
+            platforms.forEach(p => {
+                ctx.fillStyle = p.type === 'ground' ? '#4CAF50' : '#8D6E63';
+                ctx.fillRect(p.x, p.y, p.w, p.h);
+                // Grass on top
+                ctx.fillStyle = '#66BB6A';
+                ctx.fillRect(p.x, p.y, p.w, 5);
+            });
+
+            // Draw Coins
+            coins.forEach(c => {
+                if (!c.collected) {
+                    ctx.fillStyle = '#FFD700';
+                    ctx.beginPath();
+                    ctx.arc(c.x + 10, c.y + 10, 8, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = '#B8860B';
+                    ctx.stroke();
+                }
+            });
+
+            // Draw Enemies
+            enemies.forEach(en => {
+                ctx.fillStyle = '#D32F2F';
+                ctx.fillRect(en.x, en.y, en.w, en.h);
+                // Eyes
+                ctx.fillStyle = 'white';
+                ctx.fillRect(en.x + 5, en.y + 10, 8, 8);
+                ctx.fillRect(en.x + 27, en.y + 10, 8, 8);
+            });
+
+            // Draw Goal (Flag)
+            ctx.fillStyle = '#212121';
+            ctx.fillRect(goal.x, goal.y, 5, goal.h);
+            ctx.fillStyle = '#388E3C';
+            ctx.beginPath();
+            ctx.moveTo(goal.x + 5, goal.y);
+            ctx.lineTo(goal.x + 45, goal.y + 25);
+            ctx.lineTo(goal.x + 5, goal.y + 50);
+            ctx.fill();
+
+            // Draw Player
+            ctx.fillStyle = player.color;
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = 'rgba(0,0,0,0.3)';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            // Face
+            ctx.fillStyle = 'white';
+            ctx.fillRect(player.x + 25, player.y + 10, 10, 10); // Mata
+            ctx.fillStyle = 'black';
+            ctx.fillRect(player.x + 30, player.y + 12, 4, 4);
+
+            ctx.restore();
+        }
+
+        function gameOver(title, message) {
+            gameActive = false;
+            msgTitle.innerText = title;
+            msgBody.innerText = message;
+            overlay.classList.remove('hidden');
+        }
+
+        function restartGame() {
+            player.x = 50;
+            player.y = 300;
+            player.velX = 0;
+            player.velY = 0;
+            score = 0;
+            scoreEl.innerText = score;
+            coins.forEach(c => c.collected = false);
+            gameActive = true;
+            overlay.classList.add('hidden');
+            update();
+        }
+
+        window.onload = () => {
+            update();
+        };
+    </script>
+</body>
+</html>
